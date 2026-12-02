@@ -5,7 +5,7 @@ from django.db.models.base import ModelBase
 from django.contrib.auth.models import AbstractUser
 from django.utils import timezone
 import uuid
-
+from .koleksi import hitung, unik_berurutan
 
 # =========================================================
 # 1. ABSTRACTION
@@ -108,6 +108,15 @@ class Paket(BaseModel, Ringkasan):
 
     def daftar_fasilitas(self):
         return [baris.strip() for baris in self.fasilitas.splitlines() if baris.strip()]
+
+    # ---------------------------------------------------
+    # [DITAMBAHKAN - KOLEKSI: set + tuple]
+    # Fasilitas tanpa duplikat (kalau admin tidak sengaja menulis
+    # baris yang sama dua kali). Urutan asli tetap dijaga, hasilnya
+    # tuple karena daftar ini hanya untuk dibaca/ditampilkan.
+    # ---------------------------------------------------
+    def fasilitas_unik(self):
+        return unik_berurutan(self.daftar_fasilitas())
 
     def daftar_foto(self):
         urls = [self.foto.url] if self.foto else []
@@ -269,6 +278,14 @@ class Booking(BaseModel):
         self.save()
         Tiket.objects.get_or_create(booking=self)
 
+        # ---------------------------------------------------
+    # [DITAMBAHKAN - KOLEKSI: Counter -> dict]
+    # Rekap jumlah peserta per jenis kelamin, contoh hasil:
+    # {'L': 2, 'P': 1}. Fungsi hitung() adalah fungsi generic.
+    # ---------------------------------------------------
+    def rekap_jenis_kelamin(self):
+        return dict(hitung(self.peserta.all(), lambda p: p.jenis_kelamin or '-'))
+
     def total_harga(self):
         return self.__hitung_subtotal()
 
@@ -425,6 +442,16 @@ class TripPost(BaseModel, Ringkasan):
 
     def daftar_tags(self):
         return [t.strip() for t in self.tags.split(',') if t.strip()]
+
+    # ---------------------------------------------------
+    # [DITAMBAHKAN - KOLEKSI: set]
+    # Tag dalam bentuk set huruf kecil, supaya "Laut" dan "laut"
+    # dianggap sama dan bisa dibandingkan memakai operasi set
+    # (irisan &, gabungan |). Dipakai views.py untuk mengurutkan
+    # trip yang paling cocok dengan minat user.
+    # ---------------------------------------------------
+    def set_tags(self):
+        return {t.lower() for t in self.daftar_tags()}
 
     def sisa_kuota_teman(self):
         jumlah_diterima = self.join_requests.filter(status='approved').count()

@@ -74,9 +74,34 @@
             </div>
         </div>
     </div>
-</div>
-{% endblock %}
+     {# [DITAMBAHKAN - KOLEKSI & GENERICS] paket terlaris (Counter) dan pendapatan per kategori (dict) #}
+    <div class="grid grid-cols-1 xl:grid-cols-2 gap-6 mt-6">
+        <div class="bg-white rounded-2xl shadow-sm border border-slate-100 p-6">
+            <h3 class="text-lg font-bold text-slate-800 mb-4">Paket Terlaris</h3>
+            <div class="divide-y divide-slate-100">
+                {% for nama, jumlah in paket_terlaris %}
+                <div class="flex items-center justify-between py-3">
+                    <p class="font-medium text-slate-800 text-sm">{{ forloop.counter }}. {{ nama }}</p>
+                    <span class="font-bold text-brand-600">{{ jumlah }} pesanan</span>
+                </div>
+                {% empty %}<p class="text-sm text-slate-400 py-4">Belum ada pesanan lunas.</p>{% endfor %}
+            </div>
+        </div>
 
+        <div class="bg-white rounded-2xl shadow-sm border border-slate-100 p-6">
+            <h3 class="text-lg font-bold text-slate-800 mb-4">Pendapatan per Kategori</h3>
+            <div class="divide-y divide-slate-100">
+                {% for kategori, total in pendapatan_kategori %}
+                <div class="flex items-center justify-between py-3">
+                    <p class="font-medium text-slate-800 text-sm">{{ kategori }}</p>
+                    <span class="font-bold text-slate-800">{{ total }}</span>
+                </div>
+                {% empty %}<p class="text-sm text-slate-400 py-4">Belum ada pendapatan.</p>{% endfor %}
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}  
 {% block scripts %}
 {{ chart_labels|json_script:"chart-labels" }}
 {{ chart_data|json_script:"chart-data" }}

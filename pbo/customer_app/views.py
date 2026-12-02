@@ -18,6 +18,8 @@ from django.db.models import Count, Max, Q
 from django.utils.dateparse import parse_date
 
 from .models import User, Paket, Jadwal, Booking, TripPost, TripJoinRequest
+# [DITAMBAHKAN - KOLEKSI & GENERICS] class generic dari koleksi.py
+from .koleksi import Repository, RiwayatTerakhir
 from .forms import (
     RegisterForm, BookingForm, TripPostForm, PesertaFormSet, get_peserta_formset,
     ProfilForm, FotoProfilForm, UbahPasswordForm,
@@ -34,8 +36,21 @@ KATEGORI_BERANDA = [
 ]
 
 
+# [DITAMBAHKAN - KOLEKSI] batas jumlah paket di "Baru Dilihat"
+RIWAYAT_PAKET_MAKS = 4
+
 def home(request):
     paket_populer = Paket.objects.order_by('-rating', '-created_at')[:6]
+
+    # ---------------------------------------------------
+    # [DITAMBAHKAN - GENERICS + KOLEKSI]
+    # Repository[Paket] = penyimpan generik berbasis dict (id -> Paket).
+    # Satu query untuk semua id, lalu urutan "terbaru dilihat" dijaga
+    # lewat list id di session (list = koleksi berurutan).
+    # ---------------------------------------------------
+    id_dilihat = request.session.get('paket_dilihat', [])
+    repo_paket = Repository[Paket](Paket.objects.filter(id__in=id_dilihat))
+    paket_dilihat = [repo_paket.ambil(i) for i in id_dilihat if i in repo_paket]
 
     jumlah = dict(
         Paket.objects.order_by().values_list('kategori').annotate(n=Count('id'))
@@ -47,6 +62,7 @@ def home(request):
 
     return render(request, 'customer/home.html', {
         'paket_populer': paket_populer,
+        'paket_dilihat': paket_dilihat,          # [DITAMBAHKAN]
         'kategori_list': kategori_list,
         'total_paket': Paket.objects.count(),
         'banner_paket': Paket.objects.exclude(foto='').exclude(foto__isnull=True)[:2],
@@ -152,6 +168,17 @@ def daftar_paket(request):
 
 def detail_paket(request, paket_id):
     paket = get_object_or_404(Paket, id=paket_id)
+
+    # ---------------------------------------------------
+    # [DITAMBAHKAN - GENERICS + KOLEKSI]
+    # RiwayatTerakhir[int] = antrian generik (deque) berisi id paket.
+    # Paket yang sama tidak dobel, dan yang paling lama otomatis
+    # terbuang saat melebihi RIWAYAT_PAKET_MAKS.
+    # ---------------------------------------------------
+    riwayat = RiwayatTerakhir[int](
+        batas=RIWAYAT_PAKET_MAKS, awal=request.session.get('paket_dilihat', []))
+    riwayat.catat(paket.id)
+    request.session['paket_dilihat'] = riwayat.daftar()
 
     # hanya jadwal yang belum lewat; yang pertama masih tersedia dipilih otomatis
     jadwal_list = paket.jadwal.filter(
@@ -408,16 +435,32 @@ def _url_tab(tab):
 def _trip_untuk_dijelajahi(request):
     """Trip yang muncul sebagai kartu swipe: belum lewat, masih ada slot,
     bukan milik sendiri, belum pernah diajukan, dan belum di-swipe kiri."""
-    dilewati = request.session.get('trip_dilewati', [])
+# [DITAMBAHKAN - KOLEKSI: set] pakai set agar pengecekan id cepat & tanpa duplikat
+    dilewati = set(request.session.get('trip_dilewati', []))
     qs = (TripPost.objects
         .filter(tanggal_berangkat__gte=timezone.localdate())
         .exclude(id__in=dilewati)
         .select_related('user'))
     if request.user.is_authenticated:
-        sudah = list(TripJoinRequest.objects.filter(user=request.user)
+        # [DITAMBAHKAN - KOLEKSI: set] sebelumnya list(...), sekarang set(...)
+        sudah = set(TripJoinRequest.objects.filter(user=request.user)
                     .values_list('trip_post_id', flat=True))
         qs = qs.exclude(user=request.user).exclude(id__in=sudah)
-    return [trip for trip in qs.order_by('-created_at') if trip.sisa_kuota_teman() > 0]
+    kandidat = [trip for trip in qs.order_by('-created_at') if trip.sisa_kuota_teman() > 0]
+
+    # ---------------------------------------------------
+    # [DITAMBAHKAN - KOLEKSI: set]
+    # Trip yang tag-nya paling banyak sama dengan tag trip milik user
+    # ditaruh di depan. len(a & b) = jumlah irisan dua set. sort() bersifat
+    # stabil, jadi trip dengan skor sama tetap urut dari yang terbaru.
+    # ---------------------------------------------------
+    if request.user.is_authenticated:
+        tag_saya = set()
+        for trip_saya in TripPost.objects.filter(user=request.user):
+            tag_saya |= trip_saya.set_tags()
+        if tag_saya:
+            kandidat.sort(key=lambda trip: len(trip.set_tags() & tag_saya), reverse=True)
+    return kandidat
 
 
 def daftar_trip_matchmaker(request):
