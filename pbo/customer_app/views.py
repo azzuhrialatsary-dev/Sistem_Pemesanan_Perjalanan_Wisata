@@ -17,8 +17,7 @@ from django.core.paginator import Paginator
 from django.db.models import Count, Max, Q
 from django.utils.dateparse import parse_date
 
-# 11. EXCEPTION: dua error buatan sendiri dari models.py,
-# ditangkap di view di bawah.
+# 11. EXCEPTION: error buatan sendiri dari models.py, ditangkap di bawah
 from .models import (
     User, Paket, Jadwal, Booking, TripPost, TripJoinRequest,
     KuotaTidakCukupError, KuotaTripPenuhError,
@@ -248,17 +247,17 @@ def buat_booking(request, jadwal_id):
         formset = PesertaFormSet(request.POST, prefix='peserta')
         if formset.is_valid():
             jumlah = len(formset.forms)
-            # -----------------------------------------------------
-            # 11. EXCEPTION
-            # Dulu pakai if/else untuk cek kuota. Sekarang langsung
-            # dicoba, dan kurangi_kuota() melempar KuotaTidakCukupError
-            # kalau kuota kurang. Karena ada di dalam transaction.atomic(),
-            # booking yang sempat dibuat otomatis dibatalkan (rollback),
-            # jadi data aman. e.sisa dipakai untuk pesannya.
-            # -----------------------------------------------------
-            try:
-                with transaction.atomic():
-                    jadwal = Jadwal.objects.select_for_update().get(id=jadwal_id)
+            with transaction.atomic():
+                jadwal = Jadwal.objects.select_for_update().get(id=jadwal_id)
+                # 11. EXCEPTION
+                # Dulu pakai if untuk cek kuota. Sekarang langsung dicoba:
+                # kurangi_kuota() melempar KuotaTidakCukupError kalau kuota
+                # kurang, dan e.sisa dipakai untuk pesannya.
+                try:
+                    jadwal.kurangi_kuota(jumlah)
+                except KuotaTidakCukupError as e:
+                    messages.error(request, f"Kuota tidak mencukupi. Sisa kuota: {e.sisa}")
+                else:
                     booking = Booking.objects.create(
                         user=request.user, jadwal=jadwal, jumlah_peserta=jumlah,
                     )
@@ -266,11 +265,7 @@ def buat_booking(request, jadwal_id):
                         peserta = form.save(commit=False)
                         peserta.booking = booking
                         peserta.save()
-                    jadwal.kurangi_kuota(jumlah)   # melempar error kalau kuota kurang
-                return redirect('payment', booking_id=booking.id)
-            except KuotaTidakCukupError as e:
-                # atomic() sudah membatalkan booking & peserta, data aman
-                messages.error(request, f"Kuota tidak mencukupi. Sisa kuota: {e.sisa}")
+                    return redirect('payment', booking_id=booking.id)
     else:
         formset = PesertaFormSet(prefix='peserta')
 
@@ -530,8 +525,7 @@ def respon_permintaan_trip(request, req_id, aksi):
         try:
             permintaan.terima()
             messages.success(request, f"{nama} diterima di trip \"{permintaan.trip_post.judul}\".")
-        # 11. EXCEPTION: tangkap error yang spesifik (trip penuh),
-        # bukan ValueError umum yang bisa ikut menangkap error lain.
+        # 11. EXCEPTION: tangkap error yang spesifik (trip penuh)
         except KuotaTripPenuhError as e:
             messages.error(request, str(e))
     else:

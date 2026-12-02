@@ -10,18 +10,16 @@ import uuid
 # =========================================================
 # 11. EXCEPTION HANDLING
 # TravelHubError = induk semua error aturan di proyek ini.
-# Tiap turunan membawa data tambahan (sisa kuota / judul trip),
-# supaya pesan di views.py bisa lebih jelas.
+# Dua turunannya membawa data tambahan:
+#   KuotaTidakCukupError -> sisa kuota
+#   KuotaTripPenuhError  -> judul trip
 #
-# Pilihan: unchecked. Python memang hanya punya unchecked exception,
-# dan kuota habis itu hal biasa saat program jalan, jadi yang
-# memanggil bebas menentukan cara menanganinya.
-#
-# Diturunkan dari ValueError supaya kode lama yang menangkap
-# ValueError tetap jalan.
+# Pilihan: unchecked. Python hanya punya unchecked exception, dan kuota
+# habis itu hal biasa saat program jalan, jadi yang memanggil bebas
+# menentukan cara menanganinya.
 # =========================================================
-class TravelHubError(ValueError):
-    """Induk semua error aturan bisnis TravelHub."""
+class TravelHubError(Exception):
+    """Induk semua error aturan TravelHub."""
 
 
 class KuotaTidakCukupError(TravelHubError):
@@ -245,14 +243,10 @@ class Jadwal(BaseModel):
         print(f"[LOG KUOTA] {self.paket.nama} ({self.tanggal_berangkat}): {tanda}{perubahan}")
 
     def __validasi_kuota(self, jumlah):
-        # 11. EXCEPTION
-        # cukup ValueError biasa.
-        # Kuota kurang itu hal wajar, jadi pakai error khusus yang
-        # membawa sisa kuota. Dicek sebelum kuota diubah, jadi kalau
-        # gagal kuota tetap aman.
         if jumlah <= 0:
             raise ValueError("Jumlah yang dikurangi harus lebih dari 0")
         if jumlah > self.kuota_tersisa:
+            # 11. EXCEPTION: error khusus yang membawa sisa kuota
             raise KuotaTidakCukupError(self.kuota_tersisa)
 
 
@@ -490,9 +484,7 @@ class TripJoinRequest(BaseModel):
 
     def terima(self):
         if not self._boleh_diterima():
-            # 11. EXCEPTION
-            # Error khusus yang membawa judul trip. Status belum diubah
-            # saat error dilempar, jadi tetap 'pending'.
+            # 11. EXCEPTION: error khusus yang membawa judul trip
             raise KuotaTripPenuhError(self.trip_post.judul)
         self.status = 'approved'
         self.save()
