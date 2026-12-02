@@ -78,6 +78,21 @@
     </div>
 </section>
 
+{# [DITAMBAHKAN - KOLEKSI & GENERICS] daftar paket yang baru dilihat (dari RiwayatTerakhir) #}
+{% if paket_dilihat %}
+<section class="max-w-6xl mx-auto px-4 pt-16">
+    <div class="mb-8">
+        <p class="text-sm font-semibold text-accent uppercase tracking-wide">Lanjutkan menjelajah</p>
+        <h2 class="font-display font-bold text-3xl text-ocean">Baru Kamu Lihat</h2>
+    </div>
+    <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+        {% for paket in paket_dilihat %}
+            {% include "customer/_paket_card.html" %}
+        {% endfor %}
+    </div>
+</section>
+{% endif %}
+
 <section class="max-w-6xl mx-auto px-4 pt-20">
     <div class="rounded-[2rem] bg-gradient-to-br from-ocean to-[#009490] text-white overflow-hidden
                 grid md:grid-cols-2 items-center gap-8 p-8 md:p-14">
