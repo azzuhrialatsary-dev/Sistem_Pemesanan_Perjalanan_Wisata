@@ -8,6 +8,35 @@ import uuid
 
 
 # =========================================================
+# 11. EXCEPTION HANDLING
+# TravelHubError = induk semua error aturan di proyek ini.
+# Tiap turunan membawa data tambahan (sisa kuota / judul trip),
+# supaya pesan di views.py bisa lebih jelas.
+#
+# Pilihan: unchecked. Python memang hanya punya unchecked exception,
+# dan kuota habis itu hal biasa saat program jalan, jadi yang
+# memanggil bebas menentukan cara menanganinya.
+#
+# Diturunkan dari ValueError supaya kode lama yang menangkap
+# ValueError tetap jalan.
+# =========================================================
+class TravelHubError(ValueError):
+    """Induk semua error aturan bisnis TravelHub."""
+
+
+class KuotaTidakCukupError(TravelHubError):
+    def __init__(self, sisa):
+        self.sisa = sisa
+        super().__init__("Kuota tidak mencukupi")
+
+
+class KuotaTripPenuhError(TravelHubError):
+    def __init__(self, judul):
+        self.judul = judul
+        super().__init__("Kuota trip sudah penuh")
+
+
+# =========================================================
 # 1. ABSTRACTION
 # BaseModel adalah class dasar yang tidak pernah membuat tabel
 # sendiri (class Meta: abstract = True), cuma jadi "cetakan" field
@@ -216,10 +245,15 @@ class Jadwal(BaseModel):
         print(f"[LOG KUOTA] {self.paket.nama} ({self.tanggal_berangkat}): {tanda}{perubahan}")
 
     def __validasi_kuota(self, jumlah):
+        # 11. EXCEPTION
+        # cukup ValueError biasa.
+        # Kuota kurang itu hal wajar, jadi pakai error khusus yang
+        # membawa sisa kuota. Dicek sebelum kuota diubah, jadi kalau
+        # gagal kuota tetap aman.
         if jumlah <= 0:
             raise ValueError("Jumlah yang dikurangi harus lebih dari 0")
         if jumlah > self.kuota_tersisa:
-            raise ValueError("Kuota tidak mencukupi")
+            raise KuotaTidakCukupError(self.kuota_tersisa)
 
 
 class Booking(BaseModel):
@@ -364,8 +398,14 @@ class Tiket(models.Model):
             return ''
         gambar = qrcode.make(self.booking.kode_booking, box_size=10, border=2)
         buf = BytesIO()
-        gambar.save(buf)
-        return 'data:image/png;base64,' + base64.b64encode(buf.getvalue()).decode()
+        # 11. EXCEPTION (finally)
+        # finally selalu jalan, mau berhasil atau error. Dipakai untuk
+        # menutup buffer supaya tidak menggantung.
+        try:
+            gambar.save(buf)
+            return 'data:image/png;base64,' + base64.b64encode(buf.getvalue()).decode()
+        finally:
+            buf.close()
 
 
 # =========================================================
@@ -450,7 +490,10 @@ class TripJoinRequest(BaseModel):
 
     def terima(self):
         if not self._boleh_diterima():
-            raise ValueError("Kuota trip sudah penuh")
+            # 11. EXCEPTION
+            # Error khusus yang membawa judul trip. Status belum diubah
+            # saat error dilempar, jadi tetap 'pending'.
+            raise KuotaTripPenuhError(self.trip_post.judul)
         self.status = 'approved'
         self.save()
 
