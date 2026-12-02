@@ -18,6 +18,14 @@ from django.utils.dateparse import parse_date
 from .models import User, Paket, Jadwal, Booking, TripPost, TripJoinRequest
 from .forms import RegisterForm, BookingForm, TripPostForm, get_peserta_formset
 
+# >>> DITAMBAHKAN (DIP/SRP): view bergantung pada service lewat container,
+# bukan menulis aturan bisnis sendiri.
+from .services.container import (
+    get_auth_service, get_booking_service, get_paket_filter_service,
+    get_riwayat_service, get_trip_service,
+)
+from .services.formatters import format_rupiah
+
 # =========================================================
 # HALAMAN UMUM (TIDAK BUTUH LOGIN)
 # =========================================================
@@ -51,12 +59,10 @@ def home(request):
 
 PAKET_PER_HALAMAN = 6
 
-URUTAN_PAKET = {
-    'populer': ('-rating', '-created_at'),
-    'termurah': ('harga', '-rating'),
-    'termahal': ('-harga', '-rating'),
-    'durasi': ('durasi_hari', '-rating'),
-}
+# >>> DITAMBAHKAN (OCP): daftar urutan valid dibaca dari service, bukan di-hardcode lagi
+from .services.paket_filter import URUTAN_PAKET as URUTAN_PAKET_TERSEDIA
+
+# >>> DIHAPUS (SRP/OCP): URUTAN_PAKET pindah ke services/paket_filter.py
 
 
 def _ke_int(nilai, default):
@@ -90,27 +96,23 @@ def daftar_paket(request):
     tanggal_sampai = _ke_tanggal(request.GET.get('tanggal_sampai'))
     durasi_maks = min(_ke_int(request.GET.get('durasi_maks'), durasi_max_db), durasi_max_db)
     harga_maks = min(_ke_int(request.GET.get('harga_maks'), harga_max_db), harga_max_db)
+    # >>> DIUBAH (OCP): validasi 'urut' kini ditangani PaketFilterService
     urut = request.GET.get('urut', 'populer')
-    if urut not in URUTAN_PAKET:
+    service_filter = get_paket_filter_service()
+    if urut not in URUTAN_PAKET_TERSEDIA:
         urut = 'populer'
 
     # ---- terapkan filter ----
-    paket_list = semua.filter(durasi_hari__lte=durasi_maks, harga__lte=harga_maks)
-    if destinasi:
-        paket_list = paket_list.filter(destinasi__icontains=destinasi)
-    if kategori_dipilih:
-        paket_list = paket_list.filter(kategori__in=kategori_dipilih)
-
-    filter_jadwal = {}
-    if tanggal_dari:
-        filter_jadwal['jadwal__tanggal_berangkat__gte'] = tanggal_dari
-    if tanggal_sampai:
-        filter_jadwal['jadwal__tanggal_berangkat__lte'] = tanggal_sampai
-    if filter_jadwal:
-        # satu filter() supaya kedua batas berlaku pada jadwal yang sama
-        paket_list = paket_list.filter(**filter_jadwal).distinct()
-
-    paket_list = paket_list.order_by(*URUTAN_PAKET[urut])
+    # >>> DIUBAH (SRP/OCP): blok if-if-if filter dipindah ke PaketFilterService.
+    # Menambah filter baru = menambah class AturanFilterPaket, view ini tidak berubah.
+    paket_list = service_filter.cari(semua, {
+        'destinasi': destinasi,
+        'kategori': kategori_dipilih,
+        'tanggal_dari': tanggal_dari,
+        'tanggal_sampai': tanggal_sampai,
+        'durasi_maks': durasi_maks,
+        'harga_maks': harga_maks,
+    }, urut)
 
     # ---- halaman ----
     paginator = Paginator(paket_list, PAKET_PER_HALAMAN)
@@ -141,7 +143,8 @@ def daftar_paket(request):
         'durasi_max_db': durasi_max_db,
         'harga_maks': harga_maks,
         'harga_max_db': harga_max_db,
-        'harga_maks_label': f"{harga_maks:,}".replace(',', '.'),
+        # >>> DIUBAH (SRP/DRY): memakai format_rupiah() terpusat
+        'harga_maks_label': format_rupiah(harga_maks, dengan_prefix=False),
         'urut': urut,
     })
 
@@ -181,15 +184,9 @@ def login_view(request):
         identitas = request.POST.get('username', '').strip()
         password = request.POST.get('password')
 
-        # boleh login pakai email ATAU username
-        username = identitas
-        if '@' in identitas:
-            pengguna = User.objects.filter(email__iexact=identitas).first()
-            if pengguna:
-                username = pengguna.username
-
-        user = authenticate(request, username=username, password=password)
-        user = authenticate(request, username=username, password=password)
+        # >>> DIUBAH (SRP): logika "login pakai email ATAU username" pindah ke
+        # AuthService. Baris authenticate() yang tertulis dobel juga dihapus.
+        user = get_auth_service().login(request, identitas, password)
 
         if user is not None:
             auth_login(request, user)
@@ -225,16 +222,14 @@ def buat_booking(request, jadwal_id):
         if form.is_valid():
             jumlah = form.cleaned_data['jumlah_peserta']
 
-            if jumlah > jadwal.kuota_tersisa:
-                messages.error(request, f"Kuota tidak mencukupi. Sisa kuota: {jadwal.kuota_tersisa}")
-            else:
-                booking = Booking.objects.create(
-                    user=request.user,
-                    jadwal=jadwal,
-                    jumlah_peserta=jumlah,
-                )
-                jadwal.kurangi_kuota(jumlah)
+            # >>> DIUBAH (SRP/DIP): cek kuota + buat booking + kurangi kuota kini satu
+            # transaksi atomik di BookingService (sebelumnya 3 langkah terpisah di view).
+            try:
+                booking = get_booking_service().buat_booking(request.user, jadwal, jumlah)
                 return redirect('isi_peserta', booking_id=booking.id)
+            except ValueError:
+                jadwal.refresh_from_db()
+                messages.error(request, f"Kuota tidak mencukupi. Sisa kuota: {jadwal.kuota_tersisa}")
     else:
         form = BookingForm()
 
@@ -278,9 +273,12 @@ def payment(request, booking_id):
     booking = get_object_or_404(Booking, id=booking_id, user=request.user)
 
     if request.method == 'POST':
-        booking.konfirmasi_pembayaran()
-        messages.success(request, "Pembayaran berhasil dikonfirmasi!")
-        return redirect('lihat_tiket', booking_id=booking.id)
+        # >>> DIUBAH (DIP/OCP): pembayaran lewat BookingService + PaymentProcessor.
+        # Ganti metode bayar cukup lewat container (mis. get_booking_service('transfer')).
+        if get_booking_service().bayar(booking):
+            messages.success(request, "Pembayaran berhasil dikonfirmasi!")
+            return redirect('lihat_tiket', booking_id=booking.id)
+        messages.error(request, "Pembayaran gagal, silakan coba lagi.")
 
     return render(request, 'customer/payment.html', {
         'booking': booking,
@@ -301,32 +299,22 @@ def lihat_tiket(request, booking_id):
     })
 
 
-TAB_RIWAYAT = ('aktif', 'selesai', 'dibatalkan')
+# >>> DIHAPUS (OCP): TAB_RIWAYAT pindah ke REGISTRY_TAB di services/riwayat.py
 
 
 @login_required
 def riwayat_booking(request):
-    tab = request.GET.get('tab', 'aktif')
-    if tab not in TAB_RIWAYAT:
-        tab = 'aktif'
+    # >>> DIUBAH (OCP): if/elif/else per tab diganti RiwayatService + class per tab
+    # (services/riwayat.py). Tab baru = class baru, view ini tidak perlu diubah.
+    service = get_riwayat_service()
+    tab = service.tab_valid(request.GET.get('tab', 'aktif'))
 
     hari_ini = timezone.localdate()
     semua = (Booking.objects
             .filter(user=request.user)
             .select_related('jadwal', 'jadwal__paket'))
 
-    if tab == 'aktif':
-        # belum dibayar, atau sudah lunas tapi belum berangkat
-        booking_list = semua.filter(
-            Q(status='unpaid') | Q(status='paid', jadwal__tanggal_berangkat__gte=hari_ini)
-        ).order_by('jadwal__tanggal_berangkat')
-    elif tab == 'selesai':
-        # ditandai selesai, atau sudah lunas dan tanggal berangkatnya sudah lewat
-        booking_list = semua.filter(
-            Q(status='completed') | Q(status='paid', jadwal__tanggal_berangkat__lt=hari_ini)
-        ).order_by('-jadwal__tanggal_berangkat')
-    else:
-        booking_list = semua.filter(status='cancelled').order_by('-jadwal__tanggal_berangkat')
+    booking_list = service.ambil(semua, tab, hari_ini)
 
     return render(request, 'customer/riwayat.html', {
         'tab': tab,
@@ -348,16 +336,9 @@ def _url_tab(tab):
 def _trip_untuk_dijelajahi(request):
     """Trip yang muncul sebagai kartu swipe: belum lewat, masih ada slot,
     bukan milik sendiri, belum pernah diajukan, dan belum di-swipe kiri."""
+    # >>> DIUBAH (SRP/DIP): query dipindah ke TripService.trip_untuk_dijelajahi()
     dilewati = request.session.get('trip_dilewati', [])
-    qs = (TripPost.objects
-        .filter(tanggal_berangkat__gte=timezone.localdate())
-        .exclude(id__in=dilewati)
-        .select_related('user'))
-    if request.user.is_authenticated:
-        sudah = list(TripJoinRequest.objects.filter(user=request.user)
-                    .values_list('trip_post_id', flat=True))
-        qs = qs.exclude(user=request.user).exclude(id__in=sudah)
-    return [trip for trip in qs.order_by('-created_at') if trip.sisa_kuota_teman() > 0]
+    return get_trip_service().trip_untuk_dijelajahi(request.user, dilewati)
 
 
 def daftar_trip_matchmaker(request):
@@ -402,14 +383,8 @@ def daftar_trip_matchmaker(request):
 
 def _proses_gabung(trip, user):
     """Aturan pengajuan gabung. Mengembalikan (berhasil, pesan)."""
-    if trip.user == user:
-        return False, "Tidak bisa mengajukan gabung ke trip buatan sendiri."
-    if TripJoinRequest.objects.filter(trip_post=trip, user=user).exists():
-        return False, "Kamu sudah pernah mengajukan gabung ke trip ini."
-    if trip.sisa_kuota_teman() <= 0:
-        return False, "Kuota trip ini sudah penuh."
-    TripJoinRequest.objects.create(trip_post=trip, user=user)
-    return True, "Pengajuan gabung berhasil dikirim, menunggu persetujuan."
+    # >>> DIUBAH (SRP/DIP): aturan bisnis dipindah ke TripService.ajukan_gabung()
+    return get_trip_service().ajukan_gabung(trip, user)
 
 
 @login_required
