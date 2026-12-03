@@ -1,4 +1,4 @@
-from abc import ABCMeta, abstractmethod
+from abc import ABC, ABCMeta, abstractmethod
 from datetime import timedelta
 from django.db import models
 from django.db.models.base import ModelBase
@@ -6,6 +6,41 @@ from django.contrib.auth.models import AbstractUser
 from django.utils import timezone
 import uuid
 from .koleksi import hitung, unik_berurutan
+
+
+# =========================================================
+# [SOLID - O] Tambahan: kontrak dasar aturan biaya pada booking
+# (terbuka untuk subclass baru tanpa mengubah kode yang ada).
+# =========================================================
+class AturanBiayaBooking(ABC):
+    @abstractmethod
+    def hitung_penyesuaian(self, booking) -> int:
+        ...
+
+
+# =========================================================
+# [SOLID - O & L] Tambahan: subclass implementasi aturan biaya
+# yang konsisten mengembalikan `int` agar dapat saling
+# menggantikan saat dipakai pada perhitungan total bayar.
+# =========================================================
+class BiayaLayananTetap(AturanBiayaBooking):
+    # [SOLID - O & L] Mengembalikan int biaya layanan tetap
+    def hitung_penyesuaian(self, booking) -> int:
+        return booking.BIAYA_LAYANAN
+
+
+class DiskonPesertaRombongan(AturanBiayaBooking):
+    # [SOLID - L] Mengembalikan int potongan (0 jika tidak memenuhi syarat)
+    def __init__(self, minimal_peserta: int = 3, potongan_per_orang: int = 25000):
+        self.minimal_peserta = minimal_peserta
+        self.potongan_per_orang = potongan_per_orang
+
+    # [SOLID - L] Selalu mengembalikan int sesuai kontrak AturanBiayaBooking
+    def hitung_penyesuaian(self, booking) -> int:
+        if booking.jumlah_peserta >= self.minimal_peserta:
+            return -(self.potongan_per_orang * booking.jumlah_peserta)
+        return 0
+
 
 # =========================================================
 # 1. ABSTRACTION
@@ -271,14 +306,22 @@ class Booking(BaseModel):
     def __str__(self):
         return self.kode_booking
 
+    # ---------------------------------------------------
+    # [SOLID - S] Tambahan: memisahkan pembuatan tiket ke
+    # method tersendiri agar tanggung jawabnya terpisah dari
+    # perubahan status pembayaran.
+    # ---------------------------------------------------
+    def _terbitkan_tiket(self):
+        Tiket.objects.get_or_create(booking=self)
+
     def konfirmasi_pembayaran(self, metode=''):
         self.status = 'paid'
         if metode:
             self.metode_pembayaran = metode
         self.save()
-        Tiket.objects.get_or_create(booking=self)
+        self._terbitkan_tiket()  # [SOLID - S] Panggil helper penerbitan tiket
 
-        # ---------------------------------------------------
+    # ---------------------------------------------------
     # [DITAMBAHKAN - KOLEKSI: Counter -> dict]
     # Rekap jumlah peserta per jenis kelamin, contoh hasil:
     # {'L': 2, 'P': 1}. Fungsi hitung() adalah fungsi generic.
@@ -292,8 +335,19 @@ class Booking(BaseModel):
     def total_harga_rupiah(self):
         return rupiah(self.total_harga())
 
+    # ---------------------------------------------------
+    # [SOLID - O & L] Tambahan: menghitung total bayar lewat
+    # daftar aturan biaya yang dapat diperluas/digantikan.
+    # ---------------------------------------------------
+    def hitung_total_bayar_dengan_aturan(self, aturan_list=None):
+        aturan_aktif = aturan_list if aturan_list is not None else [BiayaLayananTetap()]
+        total = self.total_harga()
+        for aturan in aturan_aktif:
+            total += aturan.hitung_penyesuaian(self)
+        return max(0, total)
+
     def total_bayar(self):
-        return self.total_harga() + self.BIAYA_LAYANAN
+        return self.hitung_total_bayar_dengan_aturan()  # [SOLID - O] Delegasi ke perhitungan berbasis aturan
 
     def total_bayar_rupiah(self):
         return rupiah(self.total_bayar())
@@ -334,7 +388,7 @@ class Peserta(models.Model):
 
     booking = models.ForeignKey(Booking, on_delete=models.CASCADE, related_name='peserta')
     nama_lengkap = models.CharField(max_length=100)
-    no_identitas = models.CharField(max_length=30)          
+    no_identitas = models.CharField(max_length=30)
     tanggal_lahir = models.DateField(null=True, blank=True)
     jenis_kelamin = models.CharField(max_length=1, choices=JENIS_KELAMIN, blank=True)
     kontak_darurat_nama = models.CharField(max_length=100, blank=True)
@@ -367,7 +421,7 @@ class Tiket(models.Model):
         self.sudah_diverifikasi = True
         self.save()
 
-        # ---------- QR Code untuk e-tiket ----------
+    # ---------- QR Code untuk e-tiket ----------
     def qr_data_uri(self):
         """
         QR Code berisi kode booking, dalam bentuk data URI supaya bisa langsung
