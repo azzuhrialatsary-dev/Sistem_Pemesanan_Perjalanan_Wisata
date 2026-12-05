@@ -17,24 +17,15 @@ from typing import (
 )
 
 
-# =========================================================
 # GENERICS: TYPE VARIABLE
-# T = tipe elemen apa saja (Paket, Jadwal, Booking, str, int, dst)
-# K = tipe kunci (harus hashable, karena dipakai sebagai kunci dict)
-# Satu class/fungsi ditulis SEKALI, lalu dipakai untuk banyak tipe
-# data tanpa menulis ulang. Inilah inti dari generics.
-# =========================================================
 T = TypeVar('T')
 K = TypeVar('K', bound=Hashable)
 
-
-# =========================================================
 # GENERICS + POLYMORPHISM: Protocol
 # Protocol menyatakan "objek apa pun yang punya get_ringkasan()".
 # Paket dan TripPost sama-sama punya method itu, jadi keduanya
 # otomatis cocok dengan tipe PunyaRingkasan.
 # R dibatasi (bound) hanya untuk tipe yang cocok dengan Protocol.
-# =========================================================
 class PunyaRingkasan(Protocol):
     def get_ringkasan(self) -> str: ...
 
@@ -47,12 +38,10 @@ def kumpulkan_ringkasan(objek_list: Iterable[R]) -> List[str]:
     return [obj.get_ringkasan() for obj in objek_list]
 
 
-# =========================================================
 # GENERICS #1: Repository[T]
 # Penyimpan objek generik berbasis DICT (kunci -> objek).
 # Repository[Paket] hanya berisi Paket, Repository[Jadwal] hanya
 # berisi Jadwal, tapi kodenya cukup ditulis satu kali di sini.
-# =========================================================
 class Repository(Generic[T]):
     def __init__(self, items: Optional[Iterable[T]] = None,
                  kunci: Callable[[T], Hashable] = lambda obj: obj.pk):
@@ -87,12 +76,10 @@ class Repository(Generic[T]):
         return kunci in self._data
 
 
-# =========================================================
 # GENERICS #2: RiwayatTerakhir[T]
 # Daftar "terakhir dilihat" dengan batas maksimal. Memakai DEQUE
 # (antrian dua arah) dengan maxlen, jadi item paling lama otomatis
 # terbuang saat penuh. Dipakai untuk "Paket yang Baru Dilihat".
-# =========================================================
 class RiwayatTerakhir(Generic[T]):
     def __init__(self, batas: int = 5, awal: Optional[Iterable[T]] = None):
         # KOLEKSI: deque dengan maxlen
@@ -102,7 +89,7 @@ class RiwayatTerakhir(Generic[T]):
         """Item yang sama dipindah ke posisi terbaru (tidak dobel)."""
         if item in self._antrian:
             self._antrian.remove(item)
-        self._antrian.appendleft(item)               # terbaru di depan
+        self._antrian.appendleft(item)               
 
     def daftar(self) -> List[T]:
         return list(self._antrian)
@@ -111,9 +98,7 @@ class RiwayatTerakhir(Generic[T]):
         return len(self._antrian)
 
 
-# =========================================================
 # GENERICS #3: fungsi-fungsi generic pengolah koleksi
-# =========================================================
 def kelompokkan(items: Iterable[T], kunci: Callable[[T], K]) -> Dict[K, List[T]]:
     """
     Kelompokkan item berdasarkan kunci. Contoh:

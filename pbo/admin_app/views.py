@@ -22,7 +22,7 @@ from django.utils.dateparse import parse_date
 from django.views.decorators.http import require_POST
 
 from customer_app.models import Booking, Jadwal, Paket, Peserta, Tiket
-# [DITAMBAHKAN - KOLEKSI & GENERICS] fungsi generic dari koleksi.py
+# [KOLEKSI & GENERICS] fungsi generic dari koleksi.py
 from customer_app.koleksi import hitung, kelompokkan, peringkat
 
 from .forms import ItineraryFormSet, JadwalForm, PaketForm
@@ -101,14 +101,12 @@ def dashboard(request):
     terbaru = (Booking.objects.select_related('user', 'jadwal__paket')
                .order_by('-created_at')[:5])
 
-    # ---------------------------------------------------
-    # [DITAMBAHKAN - KOLEKSI & GENERICS]
+    # [KOLEKSI & GENERICS]
     # kelompokkan() -> dict (memakai defaultdict di dalamnya)
     # hitung()      -> Counter
     # peringkat()   -> list berisi tuple (nama, jumlah)
     # Ketiganya fungsi generic: sama persis dipakai untuk Booking,
     # tanpa peduli tipe kuncinya (str di sini).
-    # ---------------------------------------------------
     booking_laku = list(Booking.objects.filter(status__in=STATUS_BAYAR)
                         .select_related('jadwal__paket'))
     paket_terlaris = peringkat(hitung(booking_laku, lambda b: b.jadwal.paket.nama), 5)
@@ -119,8 +117,8 @@ def dashboard(request):
 
 
     return render(request, 'panel/dashboard.html', {
-        'paket_terlaris': paket_terlaris,              # [DITAMBAHKAN]
-        'pendapatan_kategori': pendapatan_kategori,    # [DITAMBAHKAN]
+        'paket_terlaris': paket_terlaris,              
+        'pendapatan_kategori': pendapatan_kategori,    
         'pendapatan': rp(pendapatan),
         'total_pesanan': Booking.objects.count(),
         'paket_aktif': paket_aktif,

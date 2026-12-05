@@ -7,12 +7,10 @@ from django.utils import timezone
 import uuid
 from .koleksi import hitung, unik_berurutan
 
-# =========================================================
 # 1. ABSTRACTION
 # BaseModel adalah class dasar yang tidak pernah membuat tabel
 # sendiri (class Meta: abstract = True), cuma jadi "cetakan" field
 # created_at/updated_at yang dipakai berulang oleh class turunannya.
-# =========================================================
 class BaseModel(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
@@ -109,12 +107,10 @@ class Paket(BaseModel, Ringkasan):
     def daftar_fasilitas(self):
         return [baris.strip() for baris in self.fasilitas.splitlines() if baris.strip()]
 
-    # ---------------------------------------------------
-    # [DITAMBAHKAN - KOLEKSI: set + tuple]
+    # [KOLEKSI: set + tuple]
     # Fasilitas tanpa duplikat (kalau admin tidak sengaja menulis
     # baris yang sama dua kali). Urutan asli tetap dijaga, hasilnya
     # tuple karena daftar ini hanya untuk dibaca/ditampilkan.
-    # ---------------------------------------------------
     def fasilitas_unik(self):
         return unik_berurutan(self.daftar_fasilitas())
 
@@ -278,11 +274,9 @@ class Booking(BaseModel):
         self.save()
         Tiket.objects.get_or_create(booking=self)
 
-        # ---------------------------------------------------
-    # [DITAMBAHKAN - KOLEKSI: Counter -> dict]
+    # [KOLEKSI: Counter -> dict]
     # Rekap jumlah peserta per jenis kelamin, contoh hasil:
     # {'L': 2, 'P': 1}. Fungsi hitung() adalah fungsi generic.
-    # ---------------------------------------------------
     def rekap_jenis_kelamin(self):
         return dict(hitung(self.peserta.all(), lambda p: p.jenis_kelamin or '-'))
 
@@ -444,7 +438,7 @@ class TripPost(BaseModel, Ringkasan):
         return [t.strip() for t in self.tags.split(',') if t.strip()]
 
     # ---------------------------------------------------
-    # [DITAMBAHKAN - KOLEKSI: set]
+    # [KOLEKSI: set]
     # Tag dalam bentuk set huruf kecil, supaya "Laut" dan "laut"
     # dianggap sama dan bisa dibandingkan memakai operasi set
     # (irisan &, gabungan |). Dipakai views.py untuk mengurutkan
