@@ -17,7 +17,11 @@ from django.core.paginator import Paginator
 from django.db.models import Count, Max, Q
 from django.utils.dateparse import parse_date
 
-from .models import User, Paket, Jadwal, Booking, TripPost, TripJoinRequest
+# error buatan sendiri dari models.py, ditangkap di bawah
+from .models import (
+    User, Paket, Jadwal, Booking, TripPost, TripJoinRequest,
+    KuotaTidakCukupError, KuotaTripPenuhError,
+)
 # [DITAMBAHKAN - KOLEKSI & GENERICS] class generic dari koleksi.py
 from .koleksi import Repository, RiwayatTerakhir
 from .forms import (
@@ -272,8 +276,13 @@ def buat_booking(request, jadwal_id):
             jumlah = len(formset.forms)
             with transaction.atomic():
                 jadwal = Jadwal.objects.select_for_update().get(id=jadwal_id)
-                if jumlah > jadwal.kuota_tersisa:
-                    messages.error(request, f"Kuota tidak mencukupi. Sisa kuota: {jadwal.kuota_tersisa}")
+                # Dulu pakai if untuk cek kuota. Sekarang langsung dicoba:
+                # kurangi_kuota() melempar KuotaTidakCukupError kalau kuota
+                # kurang, dan e.sisa dipakai untuk pesannya.
+                try:
+                    jadwal.kurangi_kuota(jumlah)
+                except KuotaTidakCukupError as e:
+                    messages.error(request, f"Kuota tidak mencukupi. Sisa kuota: {e.sisa}")
                 else:
                     booking = Booking.objects.create(
                         user=request.user, jadwal=jadwal, jumlah_peserta=jumlah,
@@ -282,7 +291,6 @@ def buat_booking(request, jadwal_id):
                         peserta = form.save(commit=False)
                         peserta.booking = booking
                         peserta.save()
-                    jadwal.kurangi_kuota(jumlah)
                     return redirect('payment', booking_id=booking.id)
     else:
         formset = PesertaFormSet(prefix='peserta')
@@ -559,7 +567,8 @@ def respon_permintaan_trip(request, req_id, aksi):
         try:
             permintaan.terima()
             messages.success(request, f"{nama} diterima di trip \"{permintaan.trip_post.judul}\".")
-        except ValueError as e:
+        # [DITAMBAHKAN - EXCEPTION] tangkap error yang spesifik (trip penuh)
+        except KuotaTripPenuhError as e:
             messages.error(request, str(e))
     else:
         permintaan.tolak()
