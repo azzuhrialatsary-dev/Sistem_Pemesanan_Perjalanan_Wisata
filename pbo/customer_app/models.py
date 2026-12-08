@@ -263,7 +263,8 @@ class Jadwal(BaseModel):
         if jumlah <= 0:
             raise ValueError("Jumlah yang dikurangi harus lebih dari 0")
         if jumlah > self.kuota_tersisa:
-            raise ValueError("Kuota tidak mencukupi")
+            # error khusus yang membawa sisa kuota
+            raise KuotaTidakCukupError(self.kuota_tersisa)
 
 
 class Booking(BaseModel):
@@ -435,8 +436,14 @@ class Tiket(models.Model):
             return ''
         gambar = qrcode.make(self.booking.kode_booking, box_size=10, border=2)
         buf = BytesIO()
-        gambar.save(buf)
-        return 'data:image/png;base64,' + base64.b64encode(buf.getvalue()).decode()
+        # [DITAMBAHKAN - EXCEPTION (finally)]
+        # finally selalu jalan, mau berhasil atau error. Dipakai untuk
+        # menutup buffer supaya tidak menggantung.
+        try:
+            gambar.save(buf)
+            return 'data:image/png;base64,' + base64.b64encode(buf.getvalue()).decode()
+        finally:
+            buf.close()
 
 
 # =========================================================
@@ -531,7 +538,8 @@ class TripJoinRequest(BaseModel):
 
     def terima(self):
         if not self._boleh_diterima():
-            raise ValueError("Kuota trip sudah penuh")
+            # [DITAMBAHKAN - EXCEPTION] error khusus yang membawa judul trip
+            raise KuotaTripPenuhError(self.trip_post.judul)
         self.status = 'approved'
         self.save()
 
