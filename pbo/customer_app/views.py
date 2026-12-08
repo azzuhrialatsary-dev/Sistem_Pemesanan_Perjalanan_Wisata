@@ -1,3 +1,4 @@
+from abc import ABC, abstractmethod
 import math
 from datetime import timedelta
 from django.db import transaction
@@ -28,6 +29,31 @@ from .forms import (
     RegisterForm, BookingForm, TripPostForm, PesertaFormSet, get_peserta_formset,
     ProfilForm, FotoProfilForm, UbahPasswordForm,
 )
+
+
+# =========================================================
+# [SOLID - O & L] Tambahan: strategi urutan paket yang terbuka
+# untuk ekstensi (O) dan konsisten mengembalikan tuple field
+# urutan agar subclass dapat saling menggantikan (L).
+# =========================================================
+class StrategiUrutanPaket(ABC):
+    @abstractmethod
+    def fields(self) -> tuple[str, ...]:
+        ...
+
+
+class UrutanPopuler(StrategiUrutanPaket):
+    # [SOLID - O & L] Mengembalikan tuple urutan populer
+    def fields(self) -> tuple[str, ...]:
+        return ('-rating', '-created_at')
+
+
+class UrutanHargaTermurah(StrategiUrutanPaket):
+    # [SOLID - O & L] Subclass pengganti dengan tipe kembalian tuple yang sama
+    def fields(self) -> tuple[str, ...]:
+        return ('harga', '-rating')
+
+
 # =========================================================
 # HALAMAN UMUM (TIDAK BUTUH LOGIN)
 # =========================================================
@@ -82,6 +108,12 @@ URUTAN_PAKET = {
     'durasi': ('durasi_hari', '-rating'),
 }
 
+# [SOLID - O & L] Tambahan: pemetaan strategi urutan yang bisa diperluas
+STRATEGI_URUTAN_PAKET: dict[str, StrategiUrutanPaket] = {
+    'populer': UrutanPopuler(),
+    'termurah': UrutanHargaTermurah(),
+}
+
 
 def _ke_int(nilai, default):
     try:
@@ -134,7 +166,13 @@ def daftar_paket(request):
         # satu filter() supaya kedua batas berlaku pada jadwal yang sama
         paket_list = paket_list.filter(**filter_jadwal).distinct()
 
-    paket_list = paket_list.order_by(*URUTAN_PAKET[urut])
+    # [SOLID - O & L] Tambahan: pakai strategi jika tersedia, fallback ke URUTAN_PAKET
+    urutan_aktif = (
+        STRATEGI_URUTAN_PAKET[urut].fields()
+        if urut in STRATEGI_URUTAN_PAKET
+        else URUTAN_PAKET[urut]
+    )
+    paket_list = paket_list.order_by(*urutan_aktif)
 
     # ---- halaman ----
     paginator = Paginator(paket_list, PAKET_PER_HALAMAN)
@@ -594,6 +632,16 @@ def chatbot_api(request):
     if not isinstance(riwayat, list) or not riwayat:
         return JsonResponse({'reply': 'Pesan kosong.'}, status=400)
     return JsonResponse({'reply': _chatbot.balas(riwayat)})
+
+
+# [SOLID - S] Tambahan: helper terpisah khusus mengganti foto profil user
+def _ganti_foto_profil(user, file_foto):
+    if user.foto:
+        user.foto.delete(save=False)
+    user.foto = file_foto
+    user.save(update_fields=['foto'])
+
+
 # =========================================================
 # PROFIL (BUTUH LOGIN)
 # =========================================================
@@ -622,10 +670,7 @@ def profil(request):
     elif aksi == 'foto':
         form_foto = FotoProfilForm(request.POST, request.FILES)
         if form_foto.is_valid():
-            if user.foto:
-                user.foto.delete(save=False)      # hapus foto lama dari penyimpanan
-            user.foto = form_foto.cleaned_data['foto']
-            user.save(update_fields=['foto'])
+            _ganti_foto_profil(user, form_foto.cleaned_data['foto'])  # [SOLID - S] Delegasi ganti foto
             messages.success(request, "Foto profil berhasil diganti.")
         else:
             messages.error(request, " ".join(form_foto.errors['foto']))

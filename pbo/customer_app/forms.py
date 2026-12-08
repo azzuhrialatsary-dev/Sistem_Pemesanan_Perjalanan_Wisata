@@ -1,3 +1,4 @@
+from abc import ABC, abstractmethod
 import re
 from django.contrib.auth.forms import UserCreationForm, SetPasswordForm
 from django.utils import timezone
@@ -5,6 +6,50 @@ from django import forms
 from django.contrib.auth.forms import UserCreationForm
 from django.forms import BaseFormSet, formset_factory, inlineformset_factory
 from .models import User, Booking, Peserta, TripPost
+
+
+# =========================================================
+# [SOLID - S] Tambahan: helper terpisah untuk menerapkan
+# class CSS ke fields form agar tanggung jawab styling tidak
+# menumpuk di tiap __init__.
+# =========================================================
+def _terapkan_gaya_input(fields, css_class: str, tandai_required_attr: bool = False):
+    for field in fields.values():
+        field.widget.attrs['class'] = css_class
+        if tandai_required_attr and field.required:
+            field.widget.attrs['required'] = True
+
+
+# =========================================================
+# [SOLID - O & L] Tambahan: kontrak aturan validasi foto (O)
+# dengan subclass yang konsisten melempar ValidationError saat
+# tidak valid sehingga bisa saling menggantikan (L).
+# =========================================================
+class AturanValidasiFoto(ABC):
+    @abstractmethod
+    def validasi(self, foto) -> None:
+        ...
+
+
+class ValidasiUkuranFoto(AturanValidasiFoto):
+    # [SOLID - O & L] Memvalidasi batas ukuran byte foto
+    def __init__(self, maks_byte: int):
+        self.maks_byte = maks_byte
+
+    def validasi(self, foto) -> None:
+        if foto.size > self.maks_byte:
+            raise forms.ValidationError("Ukuran foto maksimal 2 MB.")
+
+
+class ValidasiFormatFoto(AturanValidasiFoto):
+    # [SOLID - O & L] Subclass pengganti dengan kontrak validasi yang sama
+    def __init__(self, format_boleh: tuple[str, ...]):
+        self.format_boleh = format_boleh
+
+    def validasi(self, foto) -> None:
+        if foto.image.format not in self.format_boleh:
+            raise forms.ValidationError("Format foto harus JPG, PNG, atau WEBP.")
+
 
 class RegisterForm(UserCreationForm):
     """
@@ -27,11 +72,12 @@ class RegisterForm(UserCreationForm):
         self.fields['password1'].help_text = ""
         self.fields['password2'].label = "Konfirmasi password"
         self.fields['password2'].help_text = ""
-        for field in self.fields.values():
-            field.widget.attrs.update({
-                'class': 'w-full bg-white border border-slate-200 rounded-2xl px-4 py-2.5 '
-                        'shadow-sm outline-none focus:border-primary focus:ring-2 focus:ring-primary/20'
-            })
+        # [SOLID - S] Delegasi styling ke helper
+        _terapkan_gaya_input(
+            self.fields,
+            'w-full bg-white border border-slate-200 rounded-2xl px-4 py-2.5 '
+            'shadow-sm outline-none focus:border-primary focus:ring-2 focus:ring-primary/20',
+        )
 
     def clean_email(self):
         email = self.cleaned_data['email'].strip().lower()
@@ -93,8 +139,7 @@ class TripPostForm(forms.ModelForm):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.fields['tanggal_selesai'].required = True
-        for field in self.fields.values():
-            field.widget.attrs['class'] = GAYA_INPUT
+        _terapkan_gaya_input(self.fields, GAYA_INPUT)  # [SOLID - S] Delegasi styling
 
     def clean(self):
         data = super().clean()
@@ -133,10 +178,8 @@ class PesertaForm(forms.ModelForm):
         super().__init__(*args, **kwargs)
         for nama in ('tanggal_lahir', 'kontak_darurat_nama', 'kontak_darurat_hp'):
             self.fields[nama].required = True
-        for field in self.fields.values():
-            field.widget.attrs['class'] = GAYA_INPUT_BOOKING
-            if field.required:
-                field.widget.attrs['required'] = True
+        # [SOLID - S] Delegasi styling & required attribute
+        _terapkan_gaya_input(self.fields, GAYA_INPUT_BOOKING, tandai_required_attr=True)
 
     def clean_tanggal_lahir(self):
         tanggal = self.cleaned_data['tanggal_lahir']
@@ -216,8 +259,7 @@ class ProfilForm(forms.ModelForm):
         super().__init__(*args, **kwargs)
         self.fields['nama_lengkap'].initial = self.instance.first_name
         self.fields['no_hp'].required = True
-        for field in self.fields.values():
-            field.widget.attrs['class'] = GAYA_INPUT_PROFIL
+        _terapkan_gaya_input(self.fields, GAYA_INPUT_PROFIL)  # [SOLID - S] Delegasi styling
 
     def clean_no_hp(self):
         no_hp = self.cleaned_data['no_hp'].strip()
@@ -239,12 +281,17 @@ class FotoProfilForm(forms.Form):
         'invalid_image': "File yang dipilih bukan gambar yang valid.",
     })
 
+    # [SOLID - O & L] Tambahan: daftar aturan validasi yang dapat diperluas
+    aturan_validasi: tuple[AturanValidasiFoto, ...] = (
+        ValidasiUkuranFoto(MAKS_FOTO_BYTE),
+        ValidasiFormatFoto(FORMAT_FOTO_BOLEH),
+    )
+
     def clean_foto(self):
         foto = self.cleaned_data['foto']
-        if foto.size > MAKS_FOTO_BYTE:
-            raise forms.ValidationError("Ukuran foto maksimal 2 MB.")
-        if foto.image.format not in FORMAT_FOTO_BOLEH:
-            raise forms.ValidationError("Format foto harus JPG, PNG, atau WEBP.")
+        # [SOLID - O & L] Jalankan semua aturan validasi secara seragam
+        for aturan in self.aturan_validasi:
+            aturan.validasi(foto)
         return foto
 
 
@@ -254,5 +301,4 @@ class UbahPasswordForm(SetPasswordForm):
         self.fields['new_password1'].label = "Password baru"
         self.fields['new_password2'].label = "Konfirmasi password baru"
         self.fields['new_password1'].help_text = ""
-        for field in self.fields.values():
-            field.widget.attrs['class'] = GAYA_INPUT_PROFIL
+        _terapkan_gaya_input(self.fields, GAYA_INPUT_PROFIL)  # [SOLID - S] Delegasi styling
