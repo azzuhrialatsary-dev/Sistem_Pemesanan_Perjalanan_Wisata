@@ -8,6 +8,28 @@ import uuid
 from .koleksi import hitung, unik_berurutan
 
 
+
+# =========================================================
+# EXCEPTION HANDLING
+# TravelHubError = induk semua error aturan di proyek ini.
+# Dibuat sebagai turunan ValueError supaya kode lama yang
+# menangkap ValueError tetap jalan.
+# =========================================================
+class TravelHubError(ValueError):
+    """Induk semua error aturan bisnis TravelHub."""
+
+
+class KuotaTidakCukupError(TravelHubError):
+    def __init__(self, sisa):
+        self.sisa = sisa
+        super().__init__("Kuota tidak mencukupi")
+
+
+class KuotaTripPenuhError(TravelHubError):
+    def __init__(self, judul):
+        self.judul = judul
+        super().__init__("Kuota trip sudah penuh")
+        
 # =========================================================
 # [SOLID - O] Tambahan: kontrak dasar aturan biaya pada booking
 # (terbuka untuk subclass baru tanpa mengubah kode yang ada).
